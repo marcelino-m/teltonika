@@ -1,0 +1,164 @@
+use crate::error::DecodeError;
+
+/// Bounds-checked big-endian cursor over a borrowed byte slice.
+pub struct Reader<'a> {
+    buf: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(buf: &'a [u8]) -> Self {
+        Reader { buf, pos: 0 }
+    }
+
+    pub fn remaining(&self) -> usize {
+        self.buf.len() - self.pos
+    }
+
+    pub fn position(&self) -> usize {
+        self.pos
+    }
+
+    pub fn take(&mut self, n: usize) -> Result<&'a [u8], DecodeError> {
+        if self.remaining() < n {
+            return Err(DecodeError::UnexpectedEof {
+                needed: n,
+                available: self.remaining(),
+                at: self.pos,
+            });
+        }
+        let (chunk, _) = self.buf[self.pos..].split_at(n);
+        self.pos += n;
+        Ok(chunk)
+    }
+
+    pub fn u8(&mut self) -> Result<u8, DecodeError> {
+        Ok(self.take(1)?[0])
+    }
+
+    pub fn u16(&mut self) -> Result<u16, DecodeError> {
+        let b = self.take(2)?;
+        Ok(u16::from_be_bytes(b.try_into().unwrap()))
+    }
+
+    pub fn u32(&mut self) -> Result<u32, DecodeError> {
+        let b = self.take(4)?;
+        Ok(u32::from_be_bytes(b.try_into().unwrap()))
+    }
+
+    pub fn u64(&mut self) -> Result<u64, DecodeError> {
+        let b = self.take(8)?;
+        Ok(u64::from_be_bytes(b.try_into().unwrap()))
+    }
+
+    pub fn i16(&mut self) -> Result<i16, DecodeError> {
+        Ok(self.u16()? as i16)
+    }
+
+    pub fn i32(&mut self) -> Result<i32, DecodeError> {
+        Ok(self.u32()? as i32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_primitives_in_order() {
+        let data = [0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0xFF, 0xFE];
+        let mut r = Reader::new(&data);
+        assert_eq!(r.u16().unwrap(), 0x0001);
+        assert_eq!(r.u32().unwrap(), 0x0000_0002);
+        assert_eq!(r.i16().unwrap(), -2);
+        assert_eq!(r.remaining(), 0);
+    }
+
+    #[test]
+    fn u8_eof() {
+        let data: [u8; 0] = [];
+        let mut r = Reader::new(&data);
+        assert_eq!(
+            r.u8(),
+            Err(DecodeError::UnexpectedEof {
+                needed: 1,
+                available: 0,
+                at: 0
+            })
+        );
+    }
+
+    #[test]
+    fn u16_eof_partial() {
+        let data = [0x01];
+        let mut r = Reader::new(&data);
+        assert_eq!(
+            r.u16(),
+            Err(DecodeError::UnexpectedEof {
+                needed: 2,
+                available: 1,
+                at: 0
+            })
+        );
+    }
+
+    #[test]
+    fn u32_eof() {
+        let data = [0x01, 0x02, 0x03];
+        let mut r = Reader::new(&data);
+        assert_eq!(
+            r.u32(),
+            Err(DecodeError::UnexpectedEof {
+                needed: 4,
+                available: 3,
+                at: 0
+            })
+        );
+    }
+
+    #[test]
+    fn u64_eof() {
+        let data = [0u8; 7];
+        let mut r = Reader::new(&data);
+        assert_eq!(
+            r.u64(),
+            Err(DecodeError::UnexpectedEof {
+                needed: 8,
+                available: 7,
+                at: 0
+            })
+        );
+    }
+
+    #[test]
+    fn take_out_of_range() {
+        let data = [1, 2, 3];
+        let mut r = Reader::new(&data);
+        assert_eq!(
+            r.take(10),
+            Err(DecodeError::UnexpectedEof {
+                needed: 10,
+                available: 3,
+                at: 0
+            })
+        );
+    }
+
+    #[test]
+    fn take_advances_position() {
+        let data = [1, 2, 3, 4];
+        let mut r = Reader::new(&data);
+        assert_eq!(r.take(2).unwrap(), &[1, 2]);
+        assert_eq!(r.position(), 2);
+        assert_eq!(r.take(2).unwrap(), &[3, 4]);
+        assert_eq!(r.remaining(), 0);
+    }
+
+    #[test]
+    fn signed_extension() {
+        let data = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
+        let mut r = Reader::new(&data);
+        assert_eq!(r.i16().unwrap(), -1);
+        assert_eq!(r.i32().unwrap(), -1);
+    }
+}

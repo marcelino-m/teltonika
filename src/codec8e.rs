@@ -1,0 +1,423 @@
+use crate::avl::{AvlRecord, IoElements, Location, Priority};
+use crate::crc::crc16;
+use crate::error::DecodeError;
+use crate::reader::Reader;
+
+const CODEC_8_EXTENDED: u8 = 0x8E;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AvlPacket<'a> {
+    pub codec: u8,
+    pub records: Vec<AvlRecord<'a>>,
+}
+
+/// Parses one Codec 8 Extended AVL packet, validating framing, record
+/// counts, and CRC. Returns an error on any structural mismatch; an
+/// unrecognized I/O id inside a record never causes a parse failure.
+pub fn parse_packet(buf: &[u8]) -> Result<AvlPacket<'_>, DecodeError> {
+    let (data_field, data_len) = check_and_read_data_fields(buf)?;
+    let mut reader = Reader::new(data_field);
+
+    let codec_id = reader.u8()?;
+    if codec_id != CODEC_8_EXTENDED {
+        return Err(DecodeError::UnsupportedCodec(codec_id));
+    }
+
+    let num_r1 = reader.u8()?;
+    let mut records = Vec::with_capacity(num_r1 as usize);
+    for _ in 0..num_r1 {
+        records.push(parse_avl_record(&mut reader)?);
+    }
+
+    let num_r2 = reader.u8()?;
+    if num_r2 != num_r1 {
+        return Err(DecodeError::RecordCountMismatch {
+            first: num_r1,
+            second: num_r2,
+        });
+    }
+
+    if reader.remaining() > 0 {
+        return Err(DecodeError::DataFieldLenMismatch {
+            declared: data_len,
+            actual: data_len - reader.remaining() as u32,
+        });
+    }
+
+    Ok(AvlPacket {
+        codec: codec_id,
+        records,
+    })
+}
+
+/// Reads the length-prefixed data field, verifies its CRC against the
+/// trailing checksum, and confirms no bytes remain after it. Returns a
+/// reader scoped to the data field (now trusted) plus its declared length.
+fn check_and_read_data_fields(buf: &[u8]) -> Result<(&[u8], u32), DecodeError> {
+    let mut reader = Reader::new(buf);
+    let preamble = reader.u32()?;
+    if preamble != 0 {
+        return Err(DecodeError::BadPreamble(preamble));
+    }
+
+    let data_len = reader.u32()?;
+    let data_field = reader.take(data_len as usize)?;
+
+    let crc_field = reader.u32()?;
+    let expected_crc = (crc_field & 0xFFFF) as u16;
+    let actual_crc = crc16(data_field);
+    if actual_crc != expected_crc {
+        return Err(DecodeError::CrcMismatch {
+            expected: expected_crc,
+            actual: actual_crc,
+        });
+    }
+
+    if reader.remaining() > 0 {
+        return Err(DecodeError::TrailingBytes(reader.remaining()));
+    }
+
+    Ok((data_field, data_len))
+}
+
+fn from_val(v: u8) -> Result<Priority, DecodeError> {
+    match v {
+        0 => Ok(Priority::Low),
+        1 => Ok(Priority::High),
+        2 => Ok(Priority::Panic),
+        other => Err(DecodeError::BadPriority(other)),
+    }
+}
+
+fn parse_avl_record<'a>(reader: &mut Reader<'a>) -> Result<AvlRecord<'a>, DecodeError> {
+    let timestamp = reader.u64()? as i64;
+    let priority = from_val(reader.u8()?)?;
+    let location = parse_location(reader)?;
+    let (event_id, io) = parse_io_set(reader)?;
+
+    Ok(AvlRecord {
+        event_id,
+        timestamp,
+        priority,
+        location,
+        io,
+    })
+}
+
+fn parse_location(reader: &mut Reader) -> Result<Location, DecodeError> {
+    Ok(Location {
+        long: reader.i32()?,
+        lat: reader.i32()?,
+        alt: reader.i16()?,
+        angle: reader.u16()?,
+        nsats: reader.u8()?,
+        speed: reader.u16()?,
+    })
+}
+
+/// Reads the Codec 8 Extended I/O block: a 2-byte event id followed by the
+/// N1/N2/N4/N8/NX buckets, each `[count][ (id, value)... ]` with a 2-byte id
+/// and, for NX, an extra 2-byte length per entry.
+fn parse_io_set<'a>(reader: &mut Reader<'a>) -> Result<(u16, IoElements<'a>), DecodeError> {
+    let event_id = reader.u16()?;
+    let _total_ids = reader.u16()?;
+    let mut set = IoElements::new();
+
+    read_bucket(reader, &mut set, 1)?;
+    read_bucket(reader, &mut set, 2)?;
+    read_bucket(reader, &mut set, 4)?;
+    read_bucket(reader, &mut set, 8)?;
+    read_variable_bucket(reader, &mut set)?;
+
+    Ok((event_id, set))
+}
+
+fn read_bucket<'a>(
+    reader: &mut Reader<'a>,
+    set: &mut IoElements<'a>,
+    width: usize,
+) -> Result<(), DecodeError> {
+    let count = reader.u16()?;
+    for _ in 0..count {
+        let id = reader.u16()?;
+        let bytes = reader.take(width)?;
+        set.push(id, bytes);
+    }
+    Ok(())
+}
+
+fn read_variable_bucket<'a>(reader: &mut Reader<'a>, set: &mut IoElements<'a>) -> Result<(), DecodeError> {
+    let count = reader.u16()?;
+    for _ in 0..count {
+        let id = reader.u16()?;
+        let len = reader.u16()? as usize;
+        let bytes = reader.take(len)?;
+        set.push(id, bytes);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::avl::Priority;
+
+    fn hex_to_bytes(hex: &str) -> Vec<u8> {
+        (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// One hand-built Codec 8 Extended record: timestamp=1, priority=High,
+    /// GPS all zero, event_id=0, and one I/O in each bucket (N1/N2/N4/N8),
+    /// no NX entries. Mirrors codec8e::record::tests::parses_record_with_one_io_per_bucket.
+    fn sample_record_hex() -> &'static str {
+        concat!(
+            "0000000000000001", // timestamp
+            "01",               // priority = High
+            "00000000",         // longitude
+            "00000000",         // latitude
+            "0000",             // altitude
+            "0000",             // angle
+            "05",               // satellites
+            "0000",             // speed
+            "0000",             // event_id
+            "0004",             // total_ids
+            "0001",
+            "00EF",
+            "01", // n1: id=239 Ignition, val=1
+            "0001",
+            "0042",
+            "3039", // n2: id=66 ExternalVoltage, val=12345
+            "0001",
+            "0010",
+            "000003E8", // n4: id=16 TotalOdometer, val=1000
+            "0001",
+            "000B",
+            "0102030405060708", // n8: id=11 Iccid1
+            "0000",             // nx count
+        )
+    }
+
+    /// Wraps `codec8e` data-field bytes (codec id .. num records 2) into a
+    /// full packet with preamble, declared length, and a correct CRC.
+    fn wrap_packet(data_field: &[u8]) -> Vec<u8> {
+        let mut full = vec![0u8, 0, 0, 0]; // preamble
+        full.extend_from_slice(&(data_field.len() as u32).to_be_bytes());
+        full.extend_from_slice(data_field);
+        let crc = crc16(data_field);
+        full.extend_from_slice(&(crc as u32).to_be_bytes());
+        full
+    }
+
+    fn sample_data_field() -> Vec<u8> {
+        let mut data_field = vec![0x8E, 0x01]; // codec id, num records 1
+        data_field.extend_from_slice(&hex_to_bytes(sample_record_hex()));
+        data_field.push(0x01); // num records 2
+        data_field
+    }
+
+    #[test]
+    fn rejects_bad_preamble() {
+        let data = [0x00, 0x00, 0x00, 0x01];
+        assert_eq!(parse_packet(&data), Err(DecodeError::BadPreamble(1)));
+    }
+
+    #[test]
+    fn rejects_truncated_packet() {
+        let data = [0x00, 0x00, 0x00];
+        assert_eq!(
+            parse_packet(&data),
+            Err(DecodeError::UnexpectedEof {
+                needed: 4,
+                available: 3,
+                at: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_unsupported_codec() {
+        let data_field = [0x08u8]; // classic Codec8 id, unsupported here
+        let full = wrap_packet(&data_field);
+        assert_eq!(
+            parse_packet(&full),
+            Err(DecodeError::UnsupportedCodec(0x08))
+        );
+    }
+
+    #[test]
+    fn end_to_end_synthetic_codec8e_packet() {
+        let full = wrap_packet(&sample_data_field());
+
+        let packet = parse_packet(&full).expect("valid sample packet decodes");
+        assert_eq!(packet.codec, 0x8E);
+        assert_eq!(packet.records.len(), 1);
+
+        let record = &packet.records[0];
+        assert_eq!(record.timestamp, 1);
+        assert_eq!(record.priority, Priority::High);
+        assert_eq!(record.location.nsats, 5);
+        assert_eq!(record.io.len(), 4);
+        assert_eq!(record.io.get(239), Some(&[0x01][..])); // Ignition
+        assert_eq!(record.io.get(66), Some(&[0x30, 0x39][..])); // ExternalVoltage
+        assert_eq!(record.io.get(16), Some(&[0x00, 0x00, 0x03, 0xE8][..])); // TotalOdometer
+    }
+
+    #[test]
+    fn rejects_bad_crc() {
+        let data_field = sample_data_field();
+        let mut full = vec![0u8, 0, 0, 0];
+        full.extend_from_slice(&(data_field.len() as u32).to_be_bytes());
+        full.extend_from_slice(&data_field);
+        full.extend_from_slice(&0xDEAD_BEEFu32.to_be_bytes());
+
+        let err = parse_packet(&full);
+        assert!(matches!(err, Err(DecodeError::CrcMismatch { .. })));
+    }
+
+    #[test]
+    fn rejects_trailing_bytes() {
+        let mut full = wrap_packet(&sample_data_field());
+        full.push(0xFF); // trailing garbage
+
+        assert_eq!(parse_packet(&full), Err(DecodeError::TrailingBytes(1)));
+    }
+
+    #[test]
+    fn rejects_record_count_mismatch() {
+        let mut data_field = sample_data_field();
+        let last = data_field.len() - 1;
+        data_field[last] = 0x02; // num records 2 says 2, header said 1
+        let full = wrap_packet(&data_field);
+
+        assert_eq!(
+            parse_packet(&full),
+            Err(DecodeError::RecordCountMismatch {
+                first: 1,
+                second: 2
+            })
+        );
+    }
+
+    #[test]
+    fn unknown_io_id_does_not_fail_parsing() {
+        // Rewrite the N1 entry's id from 239 (Ignition) to an unused id (0xFFFE).
+        let mut data_field = sample_data_field();
+        let id_pos = data_field
+            .windows(2)
+            .position(|w| w == [0x00, 0xEF])
+            .expect("n1 io id present");
+        data_field[id_pos] = 0xFF;
+        data_field[id_pos + 1] = 0xFE;
+        let full = wrap_packet(&data_field);
+
+        let packet = parse_packet(&full).expect("unknown io id must not abort parsing");
+        assert_eq!(packet.records[0].io.get(0xFFFE), Some(&[0x01][..]));
+    }
+
+    #[test]
+    fn parses_record_with_one_io_per_bucket() {
+        // timestamp=1, priority=1(High), gps all zero,
+        // event_id=0, total_ids=4,
+        // n1: 1x (id=239 Ignition, val=1)
+        // n2: 1x (id=66 ExternalVoltage, val=12345 -> 12.345V)
+        // n4: 1x (id=16 TotalOdometer, val=1000)
+        // n8: 1x (id=11 Iccid1, val=0x0102030405060708)
+        // nx: 0
+        let hex = concat!(
+            "0000000000000001", // timestamp
+            "01",               // priority
+            "00000000",         // longitude
+            "00000000",         // latitude
+            "0000",             // altitude
+            "0000",             // angle
+            "00",               // satellites
+            "0000",             // speed
+            "0000",             // event_id
+            "0004",             // total_ids
+            "0001",
+            "00EF",
+            "01", // n1: count, id=239, val
+            "0001",
+            "0042",
+            "3039", // n2: count, id=66, val=12345
+            "0001",
+            "0010",
+            "000003E8", // n4: count, id=16, val=1000
+            "0001",
+            "000B",
+            "0102030405060708", // n8: count, id=11, val
+            "0000",             // nx count
+        );
+        let data = hex_to_bytes(hex);
+        let mut reader = Reader::new(&data);
+        let record = parse_avl_record(&mut reader).unwrap();
+
+        assert_eq!(record.timestamp, 1);
+        assert_eq!(record.priority, Priority::High);
+        assert_eq!(record.event_id, 0);
+        assert_eq!(record.io.len(), 4);
+        assert_eq!(record.io.get(239), Some(&[0x01][..])); // Ignition
+        assert_eq!(record.io.get(66), Some(&[0x30, 0x39][..])); // ExternalVoltage
+        assert_eq!(record.io.get(16), Some(&[0x00, 0x00, 0x03, 0xE8][..])); // TotalOdometer
+        assert_eq!(
+            record.io.get(11), // Iccid1
+            Some(&[0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08][..])
+        );
+        assert_eq!(reader.remaining(), 0);
+    }
+
+    #[test]
+    fn bad_priority_is_rejected() {
+        let hex = concat!(
+            "0000000000000001",
+            "05", // invalid priority
+            "00000000",
+            "00000000",
+            "0000",
+            "0000",
+            "00",
+            "0000",
+            "0000",
+            "0000",
+            "0000",
+            "0000",
+            "0000",
+            "0000",
+            "0000",
+        );
+        let data = hex_to_bytes(hex);
+        let mut reader = Reader::new(&data);
+        assert_eq!(
+            parse_avl_record(&mut reader),
+            Err(DecodeError::BadPriority(5))
+        );
+    }
+    #[test]
+    fn parses_fixed_15_bytes() {
+        let data = [
+            0x00, 0x00, 0x00, 0x01, // longitude
+            0x00, 0x00, 0x00, 0x02, // latitude
+            0x00, 0x03, // altitude
+            0x00, 0x04, // angle
+            0x05, // satellites
+            0x00, 0x06, // speed
+        ];
+        let mut reader = Reader::new(&data);
+        let gps = parse_location(&mut reader).unwrap();
+        assert_eq!(
+            gps,
+            Location {
+                long: 1,
+                lat: 2,
+                alt: 3,
+                angle: 4,
+                nsats: 5,
+                speed: 6,
+            }
+        );
+        assert_eq!(reader.remaining(), 0);
+    }
+}
