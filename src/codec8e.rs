@@ -266,6 +266,68 @@ mod tests {
     }
 
     #[test]
+    fn parses_real_device_sample_packet() {
+        // Captured device packet, per the Teltonika Codec 8 Extended sample
+        // decoding table (wiki.teltonika-gps.com/view/Codec#Codec_8_Extended).
+        let hex = concat!(
+            "00000000",         // preamble
+            "0000004A",         // data field length
+            "8E",               // codec id
+            "01",               // number of records (header)
+            "0000016B412CEE00", // timestamp: 2019-06-10 11:36:32 GMT
+            "01",               // priority = High
+            "00000000",         // longitude
+            "00000000",         // latitude
+            "0000",             // altitude
+            "0000",             // angle
+            "00",               // satellites
+            "0000",             // speed
+            "0001",             // event io id
+            "0005",             // total ids
+            "0001",
+            "0001",
+            "01", // n1: id=1 DIN1, val=1
+            "0001",
+            "0011",
+            "001D", // n2: id=17 AxisX, val=29
+            "0001",
+            "0010",
+            "015E2C88", // n4: id=16 TotalOdometer, val=22960776
+            "0002",
+            "000B",
+            "000000003544C87A", // n8: id=11 Iccid1
+            "000E",
+            "000000001DD7E06A", // n8: id=14 Iccid2
+            "0000",             // nx count
+            "01",               // number of records (trailer)
+            "00002994",         // crc-16
+        );
+        let data = hex_to_bytes(hex);
+
+        let packet = parse_packet(&data).expect("real device sample decodes");
+        assert_eq!(packet.codec, 0x8E);
+        assert_eq!(packet.records.len(), 1);
+
+        let record = &packet.records[0];
+        assert_eq!(record.timestamp, 1_560_166_592_000);
+        assert_eq!(record.priority, Priority::High);
+        assert_eq!(record.location.nsats, 0);
+        assert_eq!(record.event_id, 1);
+        assert_eq!(record.io.len(), 5);
+        assert_eq!(record.io.get(1), Some(&[0x01][..])); // DIN1
+        assert_eq!(record.io.get(17), Some(&[0x00, 0x1D][..])); // AxisX
+        assert_eq!(record.io.get(16), Some(&[0x01, 0x5E, 0x2C, 0x88][..])); // TotalOdometer
+        assert_eq!(
+            record.io.get(11), // Iccid1
+            Some(&[0x00, 0x00, 0x00, 0x00, 0x35, 0x44, 0xC8, 0x7A][..])
+        );
+        assert_eq!(
+            record.io.get(14), // Iccid2
+            Some(&[0x00, 0x00, 0x00, 0x00, 0x1D, 0xD7, 0xE0, 0x6A][..])
+        );
+    }
+
+    #[test]
     fn rejects_bad_crc() {
         let data_field = sample_data_field();
         let mut full = vec![0u8, 0, 0, 0];
