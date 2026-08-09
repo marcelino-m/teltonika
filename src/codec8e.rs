@@ -1,4 +1,4 @@
-use crate::avl::{AvlRecord, IoElements, Location, Priority};
+use crate::avl::{AvlRecord, Header, IoElements, Location, Priority};
 use crate::crc::crc16;
 use crate::error::DecodeError;
 use crate::reader::Reader;
@@ -23,14 +23,14 @@ pub struct AvlPacket<'a> {
 /// +----------+----------+-------+------+----------+------+------+
 /// ```
 pub fn parse_packet(buf: &[u8]) -> Result<AvlPacket<'_>, DecodeError> {
-    let (rbuf, data_len) = read_header(buf)?;
-    let (dbuf, _) = read_packet_data(rbuf, data_len)?;
+    let (header, rbuf) = read_header(buf)?;
+    let (dbuf, _) = read_packet_data(header, rbuf)?;
     read_avl_data(dbuf)
 }
 
 /// Reads and validates the packet preamble (must be zero) and returns the
-/// remaining buffer along with the declared data field length.
-pub fn read_header(buf: &[u8]) -> Result<(&[u8], usize), DecodeError> {
+/// parsed [`Header`] along with the remaining buffer.
+pub fn read_header(buf: &[u8]) -> Result<(Header, &[u8]), DecodeError> {
     let mut r = Reader::new(buf);
     let preamble = r.decode::<u32>()?;
     if preamble != 0 {
@@ -38,14 +38,14 @@ pub fn read_header(buf: &[u8]) -> Result<(&[u8], usize), DecodeError> {
     }
 
     let length = r.decode::<u32>()? as usize;
-    Ok((r.unreaded(), length))
+    Ok((Header::new(length), r.unreaded()))
 }
 
-/// Takes `len` bytes as the data field, validates them against the
-/// trailing CRC-16, and returns the data field without the CRC.
-pub fn read_packet_data(buf: &[u8], len: usize) -> Result<(&[u8], &[u8]), DecodeError> {
+/// Parses the packet data, validates it against the CRC-16, then
+/// returns the AVL data and the remaining buffer.
+pub fn read_packet_data(h: Header, buf: &[u8]) -> Result<(&[u8], &[u8]), DecodeError> {
     let mut r = Reader::new(buf);
-    let data = r.take(len)?;
+    let data = r.take(h.data_len())?;
     let crc = crc16(data);
     let expected_crc = r.decode::<u32>()? as u16;
     if crc != expected_crc {

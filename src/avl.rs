@@ -1,3 +1,29 @@
+/// The preamble and declared data length of a Codec 8 Extended packet.
+pub struct Header {
+    data_len: usize,
+}
+
+const CRC_LEN: usize = 4;
+
+impl Header {
+    /// Size in bytes of the preamble and data length fields.
+    pub const LEN: usize = 8;
+
+    pub fn new(data_len: usize) -> Header {
+        Header { data_len }
+    }
+
+    /// Length in bytes of the data field plus its trailing CRC-16.
+    pub fn body_len(&self) -> usize {
+        self.data_len + CRC_LEN
+    }
+
+    /// Declared length in bytes of the data field, without the CRC.
+    pub fn data_len(&self) -> usize {
+        self.data_len
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Priority {
     Low,
