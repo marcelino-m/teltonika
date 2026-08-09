@@ -6,6 +6,10 @@ pub struct Reader<'a> {
     pos: usize,
 }
 
+pub trait Decode: Sized {
+    fn decode(r: &mut Reader) -> Result<Self, DecodeError>;
+}
+
 impl<'a> Reader<'a> {
     pub fn new(buf: &'a [u8]) -> Self {
         Reader { buf, pos: 0 }
@@ -32,31 +36,49 @@ impl<'a> Reader<'a> {
         Ok(chunk)
     }
 
-    pub fn u8(&mut self) -> Result<u8, DecodeError> {
-        Ok(self.take(1)?[0])
+    pub fn decode<T: Decode>(&mut self) -> Result<T, DecodeError> {
+        T::decode(self)
     }
+}
 
-    pub fn u16(&mut self) -> Result<u16, DecodeError> {
-        let b = self.take(2)?;
+impl Decode for u8 {
+    fn decode(reader: &mut Reader) -> Result<Self, DecodeError> {
+        Ok(reader.take(1)?[0])
+    }
+}
+
+impl Decode for u16 {
+    fn decode(reader: &mut Reader) -> Result<Self, DecodeError> {
+        let b = reader.take(2)?;
         Ok(u16::from_be_bytes(b.try_into().unwrap()))
     }
+}
 
-    pub fn u32(&mut self) -> Result<u32, DecodeError> {
-        let b = self.take(4)?;
+impl Decode for u32 {
+    fn decode(reader: &mut Reader) -> Result<Self, DecodeError> {
+        let b = reader.take(4)?;
         Ok(u32::from_be_bytes(b.try_into().unwrap()))
     }
+}
 
-    pub fn u64(&mut self) -> Result<u64, DecodeError> {
-        let b = self.take(8)?;
+impl Decode for u64 {
+    fn decode(reader: &mut Reader) -> Result<Self, DecodeError> {
+        let b = reader.take(8)?;
         Ok(u64::from_be_bytes(b.try_into().unwrap()))
     }
+}
 
-    pub fn i16(&mut self) -> Result<i16, DecodeError> {
-        Ok(self.u16()? as i16)
+impl Decode for i16 {
+    fn decode(reader: &mut Reader) -> Result<Self, DecodeError> {
+        let b = reader.take(2)?;
+        Ok(i16::from_be_bytes(b.try_into().unwrap()))
     }
+}
 
-    pub fn i32(&mut self) -> Result<i32, DecodeError> {
-        Ok(self.u32()? as i32)
+impl Decode for i32 {
+    fn decode(reader: &mut Reader) -> Result<Self, DecodeError> {
+        let b = reader.take(4)?;
+        Ok(i32::from_be_bytes(b.try_into().unwrap()))
     }
 }
 
@@ -68,9 +90,9 @@ mod tests {
     fn reads_primitives_in_order() {
         let data = [0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0xFF, 0xFE];
         let mut r = Reader::new(&data);
-        assert_eq!(r.u16().unwrap(), 0x0001);
-        assert_eq!(r.u32().unwrap(), 0x0000_0002);
-        assert_eq!(r.i16().unwrap(), -2);
+        assert_eq!(r.decode::<u16>().unwrap(), 0x0001);
+        assert_eq!(r.decode::<u32>().unwrap(), 0x0000_0002);
+        assert_eq!(r.decode::<i16>().unwrap(), -2);
         assert_eq!(r.remaining(), 0);
     }
 
@@ -79,7 +101,7 @@ mod tests {
         let data: [u8; 0] = [];
         let mut r = Reader::new(&data);
         assert_eq!(
-            r.u8(),
+            r.decode::<u8>(),
             Err(DecodeError::UnexpectedEof {
                 needed: 1,
                 available: 0,
@@ -93,7 +115,7 @@ mod tests {
         let data = [0x01];
         let mut r = Reader::new(&data);
         assert_eq!(
-            r.u16(),
+            r.decode::<u16>(),
             Err(DecodeError::UnexpectedEof {
                 needed: 2,
                 available: 1,
@@ -107,7 +129,7 @@ mod tests {
         let data = [0x01, 0x02, 0x03];
         let mut r = Reader::new(&data);
         assert_eq!(
-            r.u32(),
+            r.decode::<u32>(),
             Err(DecodeError::UnexpectedEof {
                 needed: 4,
                 available: 3,
@@ -121,7 +143,7 @@ mod tests {
         let data = [0u8; 7];
         let mut r = Reader::new(&data);
         assert_eq!(
-            r.u64(),
+            r.decode::<u64>(),
             Err(DecodeError::UnexpectedEof {
                 needed: 8,
                 available: 7,
@@ -158,7 +180,7 @@ mod tests {
     fn signed_extension() {
         let data = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
         let mut r = Reader::new(&data);
-        assert_eq!(r.i16().unwrap(), -1);
-        assert_eq!(r.i32().unwrap(), -1);
+        assert_eq!(r.decode::<i16>().unwrap(), -1);
+        assert_eq!(r.decode::<i32>().unwrap(), -1);
     }
 }

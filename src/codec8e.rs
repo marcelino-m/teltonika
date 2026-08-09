@@ -26,18 +26,18 @@ pub fn parse_packet(buf: &[u8]) -> Result<AvlPacket<'_>, DecodeError> {
     let dbuf = read_packet_data(rbuf, data_len)?;
 
     let mut reader = Reader::new(dbuf);
-    let codec_id = reader.u8()?;
+    let codec_id = reader.decode::<u8>()?;
     if codec_id != CODEC_8_EXTENDED {
         return Err(DecodeError::UnsupportedCodec(codec_id));
     }
 
-    let num_r1 = reader.u8()?;
+    let num_r1 = reader.decode::<u8>()?;
     let mut records = Vec::with_capacity(num_r1 as usize);
     for _ in 0..num_r1 {
         records.push(parse_avl_record(&mut reader)?);
     }
 
-    let num_r2 = reader.u8()?;
+    let num_r2 = reader.decode::<u8>()?;
     if num_r2 != num_r1 {
         return Err(DecodeError::RecordCountMismatch {
             first: num_r1,
@@ -53,12 +53,12 @@ pub fn parse_packet(buf: &[u8]) -> Result<AvlPacket<'_>, DecodeError> {
 
 fn read_header(buf: &[u8]) -> Result<(&[u8], usize), DecodeError> {
     let mut r = Reader::new(buf);
-    let preamble = r.u32()?;
+    let preamble = r.decode::<u32>()?;
     if preamble != 0 {
         return Err(DecodeError::BadPreamble(preamble));
     }
 
-    let length = r.u32()? as usize;
+    let length = r.decode::<u32>()? as usize;
     Ok((&buf[r.position()..], length))
 }
 
@@ -66,7 +66,7 @@ fn read_packet_data(buf: &[u8], len: usize) -> Result<&[u8], DecodeError> {
     let mut r = Reader::new(buf);
     let data = r.take(len)?;
     let crc = crc16(data);
-    let expected_crc = r.u32()? as u16;
+    let expected_crc = r.decode::<u32>()? as u16;
     if crc != expected_crc {
         return Err(DecodeError::CrcMismatch {
             expected: expected_crc,
@@ -87,8 +87,8 @@ fn from_val(v: u8) -> Result<Priority, DecodeError> {
 }
 
 fn parse_avl_record<'a>(reader: &mut Reader<'a>) -> Result<AvlRecord<'a>, DecodeError> {
-    let timestamp = reader.u64()? as i64;
-    let priority = from_val(reader.u8()?)?;
+    let timestamp = reader.decode::<u64>()? as i64;
+    let priority = from_val(reader.decode::<u8>()?)?;
     let location = parse_location(reader)?;
     let (event_id, io) = parse_io_set(reader)?;
 
@@ -103,12 +103,12 @@ fn parse_avl_record<'a>(reader: &mut Reader<'a>) -> Result<AvlRecord<'a>, Decode
 
 fn parse_location(reader: &mut Reader) -> Result<Location, DecodeError> {
     Ok(Location {
-        long: reader.i32()?,
-        lat: reader.i32()?,
-        alt: reader.i16()?,
-        angle: reader.u16()?,
-        nsats: reader.u8()?,
-        speed: reader.u16()?,
+        long: reader.decode::<i32>()?,
+        lat: reader.decode::<i32>()?,
+        alt: reader.decode::<i16>()?,
+        angle: reader.decode::<u16>()?,
+        nsats: reader.decode::<u8>()?,
+        speed: reader.decode::<u16>()?,
     })
 }
 
@@ -116,8 +116,8 @@ fn parse_location(reader: &mut Reader) -> Result<Location, DecodeError> {
 /// N1/N2/N4/N8/NX buckets, each `[count][ (id, value)... ]` with a 2-byte id
 /// and, for NX, an extra 2-byte length per entry.
 fn parse_io_set<'a>(reader: &mut Reader<'a>) -> Result<(u16, IoElements<'a>), DecodeError> {
-    let event_id = reader.u16()?;
-    let _total_ids = reader.u16()?;
+    let event_id = reader.decode::<u16>()?;
+    let _total_ids = reader.decode::<u16>()?;
     let mut set = IoElements::new();
 
     read_bucket(reader, &mut set, 1)?;
@@ -134,9 +134,9 @@ fn read_bucket<'a>(
     set: &mut IoElements<'a>,
     width: usize,
 ) -> Result<(), DecodeError> {
-    let count = reader.u16()?;
+    let count = reader.decode::<u16>()?;
     for _ in 0..count {
-        let id = reader.u16()?;
+        let id = reader.decode::<u16>()?;
         let bytes = reader.take(width)?;
         set.push(id, bytes);
     }
@@ -147,10 +147,10 @@ fn read_variable_bucket<'a>(
     reader: &mut Reader<'a>,
     set: &mut IoElements<'a>,
 ) -> Result<(), DecodeError> {
-    let count = reader.u16()?;
+    let count = reader.decode::<u16>()?;
     for _ in 0..count {
-        let id = reader.u16()?;
-        let len = reader.u16()? as usize;
+        let id = reader.decode::<u16>()?;
+        let len = reader.decode::<u16>()? as usize;
         let bytes = reader.take(len)?;
         set.push(id, bytes);
     }
