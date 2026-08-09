@@ -1,5 +1,4 @@
-use crate::avl::{AvlRecord, Header, IoElements, Location, Priority};
-use crate::crc::crc16;
+use crate::avl::{self, AvlRecord, IoElements, Location, Priority};
 use crate::error::DecodeError;
 use crate::reader::Reader;
 
@@ -24,56 +23,10 @@ pub struct AvlPacket<'a> {
 /// +----------+----------+-------+------+----------+------+------+
 /// ```
 pub fn parse_packet(buf: &[u8]) -> Result<(AvlPacket<'_>, &[u8]), DecodeError> {
-    let (header, rbuf) = read_header(buf)?;
-    let (dbuf, rbuf) = read_packet_data(header, rbuf)?;
+    let (header, rbuf) = avl::read_header(buf)?;
+    let (dbuf, rbuf) = avl::read_packet_data(header, rbuf)?;
     let avl = read_avl_data(dbuf)?;
     Ok((avl, rbuf))
-}
-
-/// Reads and validates the packet preamble (must be zero) and returns the
-/// parsed [`Header`] along with the remaining buffer.
-///
-/// Expected input:
-/// ```text
-/// +----------+----------+
-/// | Preamble | Data Len |.....
-/// |    4B    |    4B    |.....
-/// +----------+----------+
-/// ```
-pub fn read_header(buf: &[u8]) -> Result<(Header, &[u8]), DecodeError> {
-    let mut r = Reader::new(buf);
-    let preamble = r.decode::<u32>()?;
-    if preamble != 0 {
-        return Err(DecodeError::BadPreamble(preamble));
-    }
-
-    let length = r.decode::<u32>()? as usize;
-    Ok((Header::new(length), r.unreaded()))
-}
-
-/// Parses the packet data, validates it against the CRC-16, then
-/// returns the AVL data and the remaining buffer.
-///
-/// Expected input:
-/// ```text
-/// +-------+------+----------+------+------+
-/// | Codec | Num1 | AVL Data | Num2 | CRC  |.....
-/// |  1B   |  1B  | variable |  1B  |  4B  |.....
-/// +-------+------+----------+------+------+
-/// ```
-pub fn read_packet_data(h: Header, buf: &[u8]) -> Result<(&[u8], &[u8]), DecodeError> {
-    let mut r = Reader::new(buf);
-    let data = r.take(h.data_len())?;
-    let crc = crc16(data);
-    let expected_crc = r.decode::<u32>()? as u16;
-    if crc != expected_crc {
-        return Err(DecodeError::CrcMismatch {
-            expected: expected_crc,
-            actual: crc,
-        });
-    }
-
-    Ok((data, r.unreaded()))
 }
 
 /// Parses the AVL data field (codec id, records, and record count check)

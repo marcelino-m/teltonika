@@ -1,3 +1,7 @@
+use crate::crc::crc16;
+use crate::error::DecodeError;
+use crate::reader::Reader;
+
 /// The preamble and declared data length of a Codec 8 Extended packet.
 pub struct Header {
     data_len: usize,
@@ -55,6 +59,52 @@ pub struct Location {
     pub angle: u16,
     pub nsats: u8,
     pub speed: u16,
+}
+
+/// Reads and validates the packet preamble (must be zero) and returns the
+/// parsed [`Header`] along with the remaining buffer.
+///
+/// Expected input:
+/// ```text
+/// +----------+----------+
+/// | Preamble | Data Len |.....
+/// |    4B    |    4B    |.....
+/// +----------+----------+
+/// ```
+pub fn read_header(buf: &[u8]) -> Result<(Header, &[u8]), DecodeError> {
+    let mut r = Reader::new(buf);
+    let preamble = r.decode::<u32>()?;
+    if preamble != 0 {
+        return Err(DecodeError::BadPreamble(preamble));
+    }
+
+    let length = r.decode::<u32>()? as usize;
+    Ok((Header::new(length), r.unreaded()))
+}
+
+/// Parses the packet data, validates it against the CRC-16, then
+/// returns the AVL data and the remaining buffer.
+///
+/// Expected input:
+/// ```text
+/// +-------+------+----------+------+------+
+/// | Codec | Num1 | AVL Data | Num2 | CRC  |.....
+/// |  1B   |  1B  | variable |  1B  |  4B  |.....
+/// +-------+------+----------+------+------+
+/// ```
+pub fn read_packet_data(h: Header, buf: &[u8]) -> Result<(&[u8], &[u8]), DecodeError> {
+    let mut r = Reader::new(buf);
+    let data = r.take(h.data_len())?;
+    let crc = crc16(data);
+    let expected_crc = r.decode::<u32>()? as u16;
+    if crc != expected_crc {
+        return Err(DecodeError::CrcMismatch {
+            expected: expected_crc,
+            actual: crc,
+        });
+    }
+
+    Ok((data, r.unreaded()))
 }
 
 impl<'a> IoElements<'a> {
