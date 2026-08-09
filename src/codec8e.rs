@@ -90,7 +90,7 @@ fn parse_avl_record<'a>(reader: &mut Reader<'a>) -> Result<AvlRecord<'a>, Decode
     let timestamp = reader.decode::<u64>()? as i64;
     let priority = from_val(reader.decode::<u8>()?)?;
     let location = parse_location(reader)?;
-    let (event_id, io) = parse_io_set(reader)?;
+    let (event_id, io) = parse_io_elements(reader)?;
 
     Ok(AvlRecord {
         event_id,
@@ -115,7 +115,7 @@ fn parse_location(reader: &mut Reader) -> Result<Location, DecodeError> {
 /// Reads the Codec 8 Extended I/O block: a 2-byte event id followed by the
 /// N1/N2/N4/N8/NX buckets, each `[count][ (id, value)... ]` with a 2-byte id
 /// and, for NX, an extra 2-byte length per entry.
-fn parse_io_set<'a>(reader: &mut Reader<'a>) -> Result<(u16, IoElements<'a>), DecodeError> {
+fn parse_io_elements<'a>(reader: &mut Reader<'a>) -> Result<(u16, IoElements<'a>), DecodeError> {
     let event_id = reader.decode::<u16>()?;
     let _total_ids = reader.decode::<u16>()?;
     let mut set = IoElements::new();
