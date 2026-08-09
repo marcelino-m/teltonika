@@ -16,10 +16,11 @@ pub struct AvlPacket<'a> {
 /// counts, and CRC. Returns an error on any structural mismatch; an
 /// unrecognized I/O id inside a record never causes a parse failure.
 ///
+/// Expected input:
 /// ```text
 /// +----------+----------+-------+------+----------+------+------+
-/// | Preamble | Data Len | Codec | Num1 | AVL Data | Num2 | CRC  |
-/// |    4B    |    4B    |  1B   |  1B  | variable |  1B  |  4B  |
+/// | Preamble | Data Len | Codec | Num1 | AVL Data | Num2 | CRC  |.....
+/// |    4B    |    4B    |  1B   |  1B  | variable |  1B  |  4B  |.....
 /// +----------+----------+-------+------+----------+------+------+
 /// ```
 pub fn parse_packet(buf: &[u8]) -> Result<(AvlPacket<'_>, &[u8]), DecodeError> {
@@ -31,6 +32,14 @@ pub fn parse_packet(buf: &[u8]) -> Result<(AvlPacket<'_>, &[u8]), DecodeError> {
 
 /// Reads and validates the packet preamble (must be zero) and returns the
 /// parsed [`Header`] along with the remaining buffer.
+///
+/// Expected input:
+/// ```text
+/// +----------+----------+
+/// | Preamble | Data Len |.....
+/// |    4B    |    4B    |.....
+/// +----------+----------+
+/// ```
 pub fn read_header(buf: &[u8]) -> Result<(Header, &[u8]), DecodeError> {
     let mut r = Reader::new(buf);
     let preamble = r.decode::<u32>()?;
@@ -44,6 +53,14 @@ pub fn read_header(buf: &[u8]) -> Result<(Header, &[u8]), DecodeError> {
 
 /// Parses the packet data, validates it against the CRC-16, then
 /// returns the AVL data and the remaining buffer.
+///
+/// Expected input:
+/// ```text
+/// +-------+------+----------+------+------+
+/// | Codec | Num1 | AVL Data | Num2 | CRC  |.....
+/// |  1B   |  1B  | variable |  1B  |  4B  |.....
+/// +-------+------+----------+------+------+
+/// ```
 pub fn read_packet_data(h: Header, buf: &[u8]) -> Result<(&[u8], &[u8]), DecodeError> {
     let mut r = Reader::new(buf);
     let data = r.take(h.data_len())?;
