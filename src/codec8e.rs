@@ -22,10 +22,11 @@ pub struct AvlPacket<'a> {
 /// |    4B    |    4B    |  1B   |  1B  | variable |  1B  |  4B  |
 /// +----------+----------+-------+------+----------+------+------+
 /// ```
-pub fn parse_packet(buf: &[u8]) -> Result<AvlPacket<'_>, DecodeError> {
+pub fn parse_packet(buf: &[u8]) -> Result<(AvlPacket<'_>, &[u8]), DecodeError> {
     let (header, rbuf) = read_header(buf)?;
-    let (dbuf, _) = read_packet_data(header, rbuf)?;
-    read_avl_data(dbuf)
+    let (dbuf, rbuf) = read_packet_data(header, rbuf)?;
+    let avl = read_avl_data(dbuf)?;
+    Ok((avl, rbuf))
 }
 
 /// Reads and validates the packet preamble (must be zero) and returns the
@@ -261,7 +262,7 @@ mod tests {
     fn end_to_end_synthetic_codec8e_packet() {
         let full = wrap_packet(&sample_data_field());
 
-        let packet = parse_packet(&full).expect("valid sample packet decodes");
+        let (packet, _) = parse_packet(&full).expect("valid sample packet decodes");
         assert_eq!(packet.codec, 0x8E);
         assert_eq!(packet.records.len(), 1);
 
@@ -314,7 +315,7 @@ mod tests {
         );
         let data = hex_to_bytes(hex);
 
-        let packet = parse_packet(&data).expect("real device sample decodes");
+        let (packet, _) = parse_packet(&data).expect("real device sample decodes");
         assert_eq!(packet.codec, 0x8E);
         assert_eq!(packet.records.len(), 1);
 
@@ -377,7 +378,7 @@ mod tests {
         data_field[id_pos + 1] = 0xFE;
         let full = wrap_packet(&data_field);
 
-        let packet = parse_packet(&full).expect("unknown io id must not abort parsing");
+        let (packet, _) = parse_packet(&full).expect("unknown io id must not abort parsing");
         assert_eq!(packet.records[0].io.get(0xFFFE), Some(&[0x01][..]));
     }
 
