@@ -24,8 +24,37 @@ pub struct AvlPacket<'a> {
 pub fn parse_packet(buf: &[u8]) -> Result<AvlPacket<'_>, DecodeError> {
     let (rbuf, data_len) = read_header(buf)?;
     let dbuf = read_packet_data(rbuf, data_len)?;
+    read_avl_data(dbuf)
+}
 
-    let mut reader = Reader::new(dbuf);
+pub fn read_header(buf: &[u8]) -> Result<(&[u8], usize), DecodeError> {
+    let mut r = Reader::new(buf);
+    let preamble = r.decode::<u32>()?;
+    if preamble != 0 {
+        return Err(DecodeError::BadPreamble(preamble));
+    }
+
+    let length = r.decode::<u32>()? as usize;
+    Ok((&buf[r.position()..], length))
+}
+
+pub fn read_packet_data(buf: &[u8], len: usize) -> Result<&[u8], DecodeError> {
+    let mut r = Reader::new(buf);
+    let data = r.take(len)?;
+    let crc = crc16(data);
+    let expected_crc = r.decode::<u32>()? as u16;
+    if crc != expected_crc {
+        return Err(DecodeError::CrcMismatch {
+            expected: expected_crc,
+            actual: crc,
+        });
+    }
+
+    Ok(data)
+}
+
+pub fn read_avl_data(buf: &[u8]) -> Result<AvlPacket<'_>, DecodeError> {
+    let mut reader = Reader::new(buf);
     let codec_id = reader.decode::<u8>()?;
     if codec_id != CODEC_8_EXTENDED {
         return Err(DecodeError::UnsupportedCodec(codec_id));
@@ -49,32 +78,6 @@ pub fn parse_packet(buf: &[u8]) -> Result<AvlPacket<'_>, DecodeError> {
         codec: codec_id,
         records,
     })
-}
-
-fn read_header(buf: &[u8]) -> Result<(&[u8], usize), DecodeError> {
-    let mut r = Reader::new(buf);
-    let preamble = r.decode::<u32>()?;
-    if preamble != 0 {
-        return Err(DecodeError::BadPreamble(preamble));
-    }
-
-    let length = r.decode::<u32>()? as usize;
-    Ok((&buf[r.position()..], length))
-}
-
-fn read_packet_data(buf: &[u8], len: usize) -> Result<&[u8], DecodeError> {
-    let mut r = Reader::new(buf);
-    let data = r.take(len)?;
-    let crc = crc16(data);
-    let expected_crc = r.decode::<u32>()? as u16;
-    if crc != expected_crc {
-        return Err(DecodeError::CrcMismatch {
-            expected: expected_crc,
-            actual: crc,
-        });
-    }
-
-    Ok(data)
 }
 
 fn from_val(v: u8) -> Result<Priority, DecodeError> {
