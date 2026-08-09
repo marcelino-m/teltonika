@@ -5,6 +5,7 @@ use crate::reader::Reader;
 
 const CODEC_8_EXTENDED: u8 = 0x8E;
 
+/// A decoded Codec 8 Extended AVL packet: the codec id and its records.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AvlPacket<'a> {
     pub codec: u8,
@@ -27,6 +28,8 @@ pub fn parse_packet(buf: &[u8]) -> Result<AvlPacket<'_>, DecodeError> {
     read_avl_data(dbuf)
 }
 
+/// Reads and validates the packet preamble (must be zero) and returns the
+/// remaining buffer along with the declared data field length.
 pub fn read_header(buf: &[u8]) -> Result<(&[u8], usize), DecodeError> {
     let mut r = Reader::new(buf);
     let preamble = r.decode::<u32>()?;
@@ -39,6 +42,8 @@ pub fn read_header(buf: &[u8]) -> Result<(&[u8], usize), DecodeError> {
 }
 
 pub fn read_packet_data(buf: &[u8], len: usize) -> Result<&[u8], DecodeError> {
+/// Takes `len` bytes as the data field, validates them against the
+/// trailing CRC-16, and returns the data field without the CRC.
     let mut r = Reader::new(buf);
     let data = r.take(len)?;
     let crc = crc16(data);
@@ -53,6 +58,8 @@ pub fn read_packet_data(buf: &[u8], len: usize) -> Result<&[u8], DecodeError> {
     Ok(data)
 }
 
+/// Parses the AVL data field (codec id, records, and record count check)
+/// into an [`AvlPacket`].
 pub fn read_avl_data(buf: &[u8]) -> Result<AvlPacket<'_>, DecodeError> {
     let mut reader = Reader::new(buf);
     let codec_id = reader.decode::<u8>()?;
