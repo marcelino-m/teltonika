@@ -16,8 +16,8 @@ pub enum DecodeError {
         second: u8,
     },
     DataFieldLenMismatch {
-        declared: u32,
-        actual: u32,
+        declared: usize,
+        actual: usize,
     },
     CrcMismatch {
         expected: u16,

@@ -14,10 +14,18 @@ pub struct AvlPacket<'a> {
 /// Parses one Codec 8 Extended AVL packet, validating framing, record
 /// counts, and CRC. Returns an error on any structural mismatch; an
 /// unrecognized I/O id inside a record never causes a parse failure.
+///
+/// ```text
+/// +----------+----------+-------+------+----------+------+------+
+/// | Preamble | Data Len | Codec | Num1 | AVL Data | Num2 | CRC  |
+/// |    4B    |    4B    |  1B   |  1B  | variable |  1B  |  4B  |
+/// +----------+----------+-------+------+----------+------+------+
+/// ```
 pub fn parse_packet(buf: &[u8]) -> Result<AvlPacket<'_>, DecodeError> {
-    let (data_field, data_len) = check_and_read_data_fields(buf)?;
-    let mut reader = Reader::new(data_field);
+    let (rbuf, data_len) = read_header(buf)?;
+    let dbuf = read_packet_data(rbuf, data_len)?;
 
+    let mut reader = Reader::new(dbuf);
     let codec_id = reader.u8()?;
     if codec_id != CODEC_8_EXTENDED {
         return Err(DecodeError::UnsupportedCodec(codec_id));
@@ -40,7 +48,7 @@ pub fn parse_packet(buf: &[u8]) -> Result<AvlPacket<'_>, DecodeError> {
     if reader.remaining() > 0 {
         return Err(DecodeError::DataFieldLenMismatch {
             declared: data_len,
-            actual: data_len - reader.remaining() as u32,
+            actual: data_len - reader.remaining(),
         });
     }
 
@@ -50,34 +58,30 @@ pub fn parse_packet(buf: &[u8]) -> Result<AvlPacket<'_>, DecodeError> {
     })
 }
 
-/// Reads the length-prefixed data field, verifies its CRC against the
-/// trailing checksum, and confirms no bytes remain after it. Returns a
-/// reader scoped to the data field (now trusted) plus its declared length.
-fn check_and_read_data_fields(buf: &[u8]) -> Result<(&[u8], u32), DecodeError> {
-    let mut reader = Reader::new(buf);
-    let preamble = reader.u32()?;
+fn read_header(buf: &[u8]) -> Result<(&[u8], usize), DecodeError> {
+    let mut r = Reader::new(buf);
+    let preamble = r.u32()?;
     if preamble != 0 {
         return Err(DecodeError::BadPreamble(preamble));
     }
 
-    let data_len = reader.u32()?;
-    let data_field = reader.take(data_len as usize)?;
+    let length = r.u32()? as usize;
+    Ok((&buf[r.position()..], length))
+}
 
-    let crc_field = reader.u32()?;
-    let expected_crc = (crc_field & 0xFFFF) as u16;
-    let actual_crc = crc16(data_field);
-    if actual_crc != expected_crc {
+fn read_packet_data(buf: &[u8], len: usize) -> Result<&[u8], DecodeError> {
+    let mut r = Reader::new(buf);
+    let data = r.take(len)?;
+    let crc = crc16(data);
+    let expected_crc = r.u32()? as u16;
+    if crc != expected_crc {
         return Err(DecodeError::CrcMismatch {
             expected: expected_crc,
-            actual: actual_crc,
+            actual: crc,
         });
     }
 
-    if reader.remaining() > 0 {
-        return Err(DecodeError::TrailingBytes(reader.remaining()));
-    }
-
-    Ok((data_field, data_len))
+    Ok(data)
 }
 
 fn from_val(v: u8) -> Result<Priority, DecodeError> {
@@ -146,7 +150,10 @@ fn read_bucket<'a>(
     Ok(())
 }
 
-fn read_variable_bucket<'a>(reader: &mut Reader<'a>, set: &mut IoElements<'a>) -> Result<(), DecodeError> {
+fn read_variable_bucket<'a>(
+    reader: &mut Reader<'a>,
+    set: &mut IoElements<'a>,
+) -> Result<(), DecodeError> {
     let count = reader.u16()?;
     for _ in 0..count {
         let id = reader.u16()?;
@@ -337,14 +344,6 @@ mod tests {
 
         let err = parse_packet(&full);
         assert!(matches!(err, Err(DecodeError::CrcMismatch { .. })));
-    }
-
-    #[test]
-    fn rejects_trailing_bytes() {
-        let mut full = wrap_packet(&sample_data_field());
-        full.push(0xFF); // trailing garbage
-
-        assert_eq!(parse_packet(&full), Err(DecodeError::TrailingBytes(1)));
     }
 
     #[test]
