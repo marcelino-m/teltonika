@@ -45,13 +45,6 @@ pub fn parse_packet(buf: &[u8]) -> Result<AvlPacket<'_>, DecodeError> {
         });
     }
 
-    if reader.remaining() > 0 {
-        return Err(DecodeError::DataFieldLenMismatch {
-            declared: data_len,
-            actual: data_len - reader.remaining(),
-        });
-    }
-
     Ok(AvlPacket {
         codec: codec_id,
         records,
