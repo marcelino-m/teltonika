@@ -23,6 +23,10 @@ impl<'a> Reader<'a> {
         self.pos
     }
 
+    pub fn unreaded(&self) -> &'a [u8] {
+        &self.buf[self.pos..]
+    }
+
     pub fn take(&mut self, n: usize) -> Result<&'a [u8], DecodeError> {
         if self.remaining() < n {
             return Err(DecodeError::UnexpectedEof {
@@ -172,8 +176,32 @@ mod tests {
         let mut r = Reader::new(&data);
         assert_eq!(r.take(2).unwrap(), &[1, 2]);
         assert_eq!(r.position(), 2);
+        assert_eq!(r.unreaded(), &[3, 4]);
         assert_eq!(r.take(2).unwrap(), &[3, 4]);
         assert_eq!(r.remaining(), 0);
+    }
+
+    #[test]
+    fn unreaded_before_any_read_is_full_buffer() {
+        let data = [1, 2, 3, 4];
+        let r = Reader::new(&data);
+        assert_eq!(r.unreaded(), &data);
+    }
+
+    #[test]
+    fn unreaded_reflects_position_after_take() {
+        let data = [1, 2, 3, 4];
+        let mut r = Reader::new(&data);
+        r.take(2).unwrap();
+        assert_eq!(r.unreaded(), &[3, 4]);
+    }
+
+    #[test]
+    fn unreaded_is_empty_once_fully_consumed() {
+        let data = [1, 2, 3, 4];
+        let mut r = Reader::new(&data);
+        r.take(4).unwrap();
+        assert_eq!(r.unreaded(), &[] as &[u8]);
     }
 
     #[test]

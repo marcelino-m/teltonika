@@ -24,7 +24,7 @@ pub struct AvlPacket<'a> {
 /// ```
 pub fn parse_packet(buf: &[u8]) -> Result<AvlPacket<'_>, DecodeError> {
     let (rbuf, data_len) = read_header(buf)?;
-    let dbuf = read_packet_data(rbuf, data_len)?;
+    let (dbuf, _) = read_packet_data(rbuf, data_len)?;
     read_avl_data(dbuf)
 }
 
@@ -38,12 +38,12 @@ pub fn read_header(buf: &[u8]) -> Result<(&[u8], usize), DecodeError> {
     }
 
     let length = r.decode::<u32>()? as usize;
-    Ok((&buf[r.position()..], length))
+    Ok((r.unreaded(), length))
 }
 
-pub fn read_packet_data(buf: &[u8], len: usize) -> Result<&[u8], DecodeError> {
 /// Takes `len` bytes as the data field, validates them against the
 /// trailing CRC-16, and returns the data field without the CRC.
+pub fn read_packet_data(buf: &[u8], len: usize) -> Result<(&[u8], &[u8]), DecodeError> {
     let mut r = Reader::new(buf);
     let data = r.take(len)?;
     let crc = crc16(data);
@@ -55,7 +55,7 @@ pub fn read_packet_data(buf: &[u8], len: usize) -> Result<&[u8], DecodeError> {
         });
     }
 
-    Ok(data)
+    Ok((data, r.unreaded()))
 }
 
 /// Parses the AVL data field (codec id, records, and record count check)
