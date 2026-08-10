@@ -1,7 +1,6 @@
-use crate::avl::{self, AvlRecord, IoElements, Location, Priority};
-use crate::error::DecodeError;
-use crate::reader::Reader;
-
+use super::reader::Reader;
+use crate::avl::{AvlRecord, IoElements, Location, Priority};
+use crate::codec::{self, error::DecodeError};
 const CODEC_8_EXTENDED: u8 = 0x8E;
 
 /// A decoded Codec 8 Extended AVL packet: the codec id and its records.
@@ -23,8 +22,8 @@ pub struct AvlPacket<'a> {
 /// +----------+----------+-------+------+----------+------+------+
 /// ```
 pub fn parse_packet(buf: &[u8]) -> Result<(AvlPacket<'_>, &[u8]), DecodeError> {
-    let (header, rbuf) = avl::read_header(buf)?;
-    let (dbuf, rbuf) = avl::read_packet_data(header, rbuf)?;
+    let (header, rbuf) = codec::read_header(buf)?;
+    let (dbuf, rbuf) = codec::read_packet_data(header, rbuf)?;
     let avl = read_avl_data(dbuf)?;
     Ok((avl, rbuf))
 }
@@ -142,6 +141,7 @@ fn read_variable_bucket<'a>(
 mod tests {
     use super::*;
     use crate::avl::Priority;
+    use crate::codec::crc;
 
     fn hex_to_bytes(hex: &str) -> Vec<u8> {
         (0..hex.len())
@@ -187,7 +187,7 @@ mod tests {
         let mut full = vec![0u8, 0, 0, 0]; // preamble
         full.extend_from_slice(&(data_field.len() as u32).to_be_bytes());
         full.extend_from_slice(data_field);
-        let crc = crc16(data_field);
+        let crc = crc::crc16(data_field);
         full.extend_from_slice(&(crc as u32).to_be_bytes());
         full
     }

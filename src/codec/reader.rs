@@ -1,4 +1,4 @@
-use crate::error::DecodeError;
+use crate::codec::error::DecodeError;
 
 /// Bounds-checked big-endian cursor over a borrowed byte slice.
 pub struct Reader<'a> {

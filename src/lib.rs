@@ -1,9 +1,5 @@
 pub mod avl;
-pub mod codec8e;
-pub mod crc;
-pub mod error;
-pub mod reader;
+pub mod codec;
 
 pub use avl::{AvlRecord, IoElements, Location, Priority};
-pub use codec8e::{AvlPacket, parse_packet};
-pub use error::DecodeError;
+pub use codec::error::DecodeError;
