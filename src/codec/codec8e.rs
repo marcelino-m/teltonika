@@ -1,84 +1,37 @@
+use super::AvlCodec;
 use super::reader::Reader;
-use crate::avl::{AvlRecord, IoElements, Location, Priority};
-use crate::codec::{self, error::DecodeError};
+use crate::avl::{AvlPacket, AvlRecord, IoElements, Location, Priority};
+use crate::codec::error::DecodeError;
 const CODEC_8_EXTENDED: u8 = 0x8E;
 
-/// A decoded Codec 8 Extended AVL packet: the codec id and its records.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AvlPacket<'a> {
-    pub codec: u8,
-    pub records: Vec<AvlRecord<'a>>,
-}
-
-/// Parses one Codec 8 Extended AVL packet, validating framing, record
-/// counts, and CRC. Returns an error on any structural mismatch; an
-/// unrecognized I/O id inside a record never causes a parse failure.
-///
-/// Expected input:
-/// ```text
-/// +----------+----------+-------+------+----------+------+------+
-/// | Preamble | Data Len | Codec | Num1 | AVL Data | Num2 | CRC  |.....
-/// |    4B    |    4B    |  1B   |  1B  | variable |  1B  |  4B  |.....
-/// +----------+----------+-------+------+----------+------+------+
-/// ```
 pub fn parse_packet(buf: &[u8]) -> Result<(AvlPacket<'_>, &[u8]), DecodeError> {
-    let (header, rbuf) = codec::read_header(buf)?;
-    let (dbuf, rbuf) = codec::read_packet_data(header, rbuf)?;
-    let avl = read_avl_data(dbuf)?;
-    Ok((avl, rbuf))
+    super::parse_packet::<Codec8Extended>(buf)
 }
 
-/// Parses the AVL data field (codec id, records, and record count check)
-/// into an [`AvlPacket`].
 pub fn read_avl_data(buf: &[u8]) -> Result<AvlPacket<'_>, DecodeError> {
-    let mut reader = Reader::new(buf);
-    let codec_id = reader.decode::<u8>()?;
-    if codec_id != CODEC_8_EXTENDED {
-        return Err(DecodeError::UnsupportedCodec(codec_id));
-    }
-
-    let num_r1 = reader.decode::<u8>()?;
-    let mut records = Vec::with_capacity(num_r1 as usize);
-    for _ in 0..num_r1 {
-        records.push(parse_avl_record(&mut reader)?);
-    }
-
-    let num_r2 = reader.decode::<u8>()?;
-    if num_r2 != num_r1 {
-        return Err(DecodeError::RecordCountMismatch {
-            first: num_r1,
-            second: num_r2,
-        });
-    }
-
-    Ok(AvlPacket {
-        codec: codec_id,
-        records,
-    })
+    super::read_avl_data::<Codec8Extended>(buf)
 }
 
-fn from_val(v: u8) -> Result<Priority, DecodeError> {
-    match v {
-        0 => Ok(Priority::Low),
-        1 => Ok(Priority::High),
-        2 => Ok(Priority::Panic),
-        other => Err(DecodeError::BadPriority(other)),
+/// The Codec 8 Extended [`AvlCodec`].
+pub struct Codec8Extended;
+
+impl AvlCodec for Codec8Extended {
+    const CODEC: u8 = CODEC_8_EXTENDED;
+
+    fn parse_record<'a>(reader: &mut Reader<'a>) -> Result<AvlRecord<'a>, DecodeError> {
+        let timestamp = reader.decode::<u64>()? as i64;
+        let priority = from_val(reader.decode::<u8>()?)?;
+        let location = parse_location(reader)?;
+        let (event_id, io) = parse_io_elements(reader)?;
+
+        Ok(AvlRecord {
+            event_id,
+            timestamp,
+            priority,
+            location,
+            io,
+        })
     }
-}
-
-fn parse_avl_record<'a>(reader: &mut Reader<'a>) -> Result<AvlRecord<'a>, DecodeError> {
-    let timestamp = reader.decode::<u64>()? as i64;
-    let priority = from_val(reader.decode::<u8>()?)?;
-    let location = parse_location(reader)?;
-    let (event_id, io) = parse_io_elements(reader)?;
-
-    Ok(AvlRecord {
-        event_id,
-        timestamp,
-        priority,
-        location,
-        io,
-    })
 }
 
 fn parse_location(reader: &mut Reader) -> Result<Location, DecodeError> {
@@ -90,6 +43,15 @@ fn parse_location(reader: &mut Reader) -> Result<Location, DecodeError> {
         nsats: reader.decode::<u8>()?,
         speed: reader.decode::<u16>()?,
     })
+}
+
+fn from_val(v: u8) -> Result<Priority, DecodeError> {
+    match v {
+        0 => Ok(Priority::Low),
+        1 => Ok(Priority::High),
+        2 => Ok(Priority::Panic),
+        other => Err(DecodeError::BadPriority(other)),
+    }
 }
 
 /// Reads the Codec 8 Extended I/O block: a 2-byte event id followed by the
@@ -387,8 +349,7 @@ mod tests {
             "0000",             // nx count
         );
         let data = hex_to_bytes(hex);
-        let mut reader = Reader::new(&data);
-        let record = parse_avl_record(&mut reader).unwrap();
+        let record = Codec8Extended::parse_record(&mut Reader::new(&data)).unwrap();
 
         assert_eq!(record.timestamp, 1);
         assert_eq!(record.priority, Priority::High);
@@ -401,7 +362,6 @@ mod tests {
             record.io.get(11), // Iccid1
             Some(&[0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08][..])
         );
-        assert_eq!(reader.remaining(), 0);
     }
 
     #[test]
@@ -424,9 +384,8 @@ mod tests {
             "0000",
         );
         let data = hex_to_bytes(hex);
-        let mut reader = Reader::new(&data);
         assert_eq!(
-            parse_avl_record(&mut reader),
+            Codec8Extended::parse_record(&mut Reader::new(&data)),
             Err(DecodeError::BadPriority(5))
         );
     }

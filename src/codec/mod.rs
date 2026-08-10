@@ -3,6 +3,7 @@ pub mod crc;
 pub mod error;
 pub mod reader;
 
+use crate::avl::{AvlPacket, AvlRecord};
 use error::DecodeError;
 use reader::Reader;
 
@@ -76,4 +77,58 @@ pub fn read_packet_data(h: Header, buf: &[u8]) -> Result<(&[u8], &[u8]), DecodeE
     }
 
     Ok((data, r.unreaded()))
+}
+
+/// An AVL codec: its wire codec id and how to decode a single record.
+trait AvlCodec {
+    const CODEC: u8;
+
+    fn parse_record<'a>(reader: &mut Reader<'a>) -> Result<AvlRecord<'a>, DecodeError>;
+}
+
+/// Parses one Codec 8 Extended AVL packet, validating framing, record
+/// counts, and CRC. Returns an error on any structural mismatch; an
+/// unrecognized I/O id inside a record never causes a parse failure.
+///
+/// Expected input:
+/// ```text
+/// +----------+----------+-------+------+----------+------+------+
+/// | Preamble | Data Len | Codec | Num1 | AVL Data | Num2 | CRC  |.....
+/// |    4B    |    4B    |  1B   |  1B  | variable |  1B  |  4B  |.....
+/// +----------+----------+-------+------+----------+------+------+
+/// ```
+fn parse_packet<C: AvlCodec>(buf: &[u8]) -> Result<(AvlPacket<'_>, &[u8]), DecodeError> {
+    let (header, rbuf) = read_header(buf)?;
+    let (dbuf, rbuf) = read_packet_data(header, rbuf)?;
+    let avl = read_avl_data::<C>(dbuf)?;
+    Ok((avl, rbuf))
+}
+
+/// Parses the AVL data field (codec id, records, and record count check)
+/// into an [`AvlPacket`].
+fn read_avl_data<C: AvlCodec>(buf: &[u8]) -> Result<AvlPacket<'_>, DecodeError> {
+    let mut reader = Reader::new(buf);
+    let codec_id = reader.decode::<u8>()?;
+    if codec_id != C::CODEC {
+        return Err(DecodeError::UnsupportedCodec(codec_id));
+    }
+
+    let num_r1 = reader.decode::<u8>()?;
+    let mut records = Vec::with_capacity(num_r1 as usize);
+    for _ in 0..num_r1 {
+        records.push(C::parse_record(&mut reader)?);
+    }
+
+    let num_r2 = reader.decode::<u8>()?;
+    if num_r2 != num_r1 {
+        return Err(DecodeError::RecordCountMismatch {
+            first: num_r1,
+            second: num_r2,
+        });
+    }
+
+    Ok(AvlPacket {
+        codec: codec_id,
+        records,
+    })
 }

@@ -31,6 +31,13 @@ pub struct Location {
     pub speed: u16,
 }
 
+/// A decoded Codec 8 Extended AVL packet: the codec id and its records.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AvlPacket<'a> {
+    pub codec: u8,
+    pub records: Vec<AvlRecord<'a>>,
+}
+
 impl<'a> IoElements<'a> {
     pub fn new() -> Self {
         IoElements {
