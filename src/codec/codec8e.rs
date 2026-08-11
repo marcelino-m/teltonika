@@ -1,5 +1,5 @@
 use super::AvlCodec;
-use super::reader::Reader;
+use super::cursor::ByteCursor;
 use crate::avl::{AvlPacket, AvlRecord, IoElements, Location, Priority};
 use crate::codec::error::DecodeError;
 const CODEC_8_EXTENDED: u8 = 0x8E;
@@ -18,11 +18,11 @@ pub struct Codec8Extended;
 impl AvlCodec for Codec8Extended {
     const CODEC: u8 = CODEC_8_EXTENDED;
 
-    fn parse_record<'a>(reader: &mut Reader<'a>) -> Result<AvlRecord<'a>, DecodeError> {
-        let timestamp = reader.decode::<u64>()? as i64;
-        let priority = from_val(reader.decode::<u8>()?)?;
-        let location = parse_location(reader)?;
-        let (event_id, io) = parse_io_elements(reader)?;
+    fn parse_record<'a>(crs: &mut ByteCursor<'a>) -> Result<AvlRecord<'a>, DecodeError> {
+        let timestamp = crs.decode::<u64>()? as i64;
+        let priority = from_val(crs.decode::<u8>()?)?;
+        let location = parse_location(crs)?;
+        let (event_id, io) = parse_io_elements(crs)?;
 
         Ok(AvlRecord {
             event_id,
@@ -34,14 +34,14 @@ impl AvlCodec for Codec8Extended {
     }
 }
 
-fn parse_location(reader: &mut Reader) -> Result<Location, DecodeError> {
+fn parse_location(crs: &mut ByteCursor) -> Result<Location, DecodeError> {
     Ok(Location {
-        long: reader.decode::<i32>()?,
-        lat: reader.decode::<i32>()?,
-        alt: reader.decode::<i16>()?,
-        angle: reader.decode::<u16>()?,
-        nsats: reader.decode::<u8>()?,
-        speed: reader.decode::<u16>()?,
+        long: crs.decode::<i32>()?,
+        lat: crs.decode::<i32>()?,
+        alt: crs.decode::<i16>()?,
+        angle: crs.decode::<u16>()?,
+        nsats: crs.decode::<u8>()?,
+        speed: crs.decode::<u16>()?,
     })
 }
 
@@ -57,43 +57,43 @@ fn from_val(v: u8) -> Result<Priority, DecodeError> {
 /// Reads the Codec 8 Extended I/O block: a 2-byte event id followed by the
 /// N1/N2/N4/N8/NX buckets, each `[count][ (id, value)... ]` with a 2-byte id
 /// and, for NX, an extra 2-byte length per entry.
-fn parse_io_elements<'a>(reader: &mut Reader<'a>) -> Result<(u16, IoElements<'a>), DecodeError> {
-    let event_id = reader.decode::<u16>()?;
-    let _total_ids = reader.decode::<u16>()?;
+fn parse_io_elements<'a>(crs: &mut ByteCursor<'a>) -> Result<(u16, IoElements<'a>), DecodeError> {
+    let event_id = crs.decode::<u16>()?;
+    let _total_ids = crs.decode::<u16>()?;
     let mut set = IoElements::new();
 
-    read_bucket(reader, &mut set, 1)?;
-    read_bucket(reader, &mut set, 2)?;
-    read_bucket(reader, &mut set, 4)?;
-    read_bucket(reader, &mut set, 8)?;
-    read_variable_bucket(reader, &mut set)?;
+    read_bucket(crs, &mut set, 1)?;
+    read_bucket(crs, &mut set, 2)?;
+    read_bucket(crs, &mut set, 4)?;
+    read_bucket(crs, &mut set, 8)?;
+    read_variable_bucket(crs, &mut set)?;
 
     Ok((event_id, set))
 }
 
 fn read_bucket<'a>(
-    reader: &mut Reader<'a>,
+    crs: &mut ByteCursor<'a>,
     set: &mut IoElements<'a>,
     width: usize,
 ) -> Result<(), DecodeError> {
-    let count = reader.decode::<u16>()?;
+    let count = crs.decode::<u16>()?;
     for _ in 0..count {
-        let id = reader.decode::<u16>()?;
-        let bytes = reader.take(width)?;
+        let id = crs.decode::<u16>()?;
+        let bytes = crs.take(width)?;
         set.push(id, bytes);
     }
     Ok(())
 }
 
 fn read_variable_bucket<'a>(
-    reader: &mut Reader<'a>,
+    crs: &mut ByteCursor<'a>,
     set: &mut IoElements<'a>,
 ) -> Result<(), DecodeError> {
-    let count = reader.decode::<u16>()?;
+    let count = crs.decode::<u16>()?;
     for _ in 0..count {
-        let id = reader.decode::<u16>()?;
-        let len = reader.decode::<u16>()? as usize;
-        let bytes = reader.take(len)?;
+        let id = crs.decode::<u16>()?;
+        let len = crs.decode::<u16>()? as usize;
+        let bytes = crs.take(len)?;
         set.push(id, bytes);
     }
     Ok(())
@@ -349,7 +349,7 @@ mod tests {
             "0000",             // nx count
         );
         let data = hex_to_bytes(hex);
-        let record = Codec8Extended::parse_record(&mut Reader::new(&data)).unwrap();
+        let record = Codec8Extended::parse_record(&mut ByteCursor::new(&data)).unwrap();
 
         assert_eq!(record.timestamp, 1);
         assert_eq!(record.priority, Priority::High);
@@ -385,7 +385,7 @@ mod tests {
         );
         let data = hex_to_bytes(hex);
         assert_eq!(
-            Codec8Extended::parse_record(&mut Reader::new(&data)),
+            Codec8Extended::parse_record(&mut ByteCursor::new(&data)),
             Err(DecodeError::BadPriority(5))
         );
     }
@@ -399,8 +399,8 @@ mod tests {
             0x05, // satellites
             0x00, 0x06, // speed
         ];
-        let mut reader = Reader::new(&data);
-        let gps = parse_location(&mut reader).unwrap();
+        let mut crs = ByteCursor::new(&data);
+        let gps = parse_location(&mut crs).unwrap();
         assert_eq!(
             gps,
             Location {
@@ -412,6 +412,6 @@ mod tests {
                 speed: 6,
             }
         );
-        assert_eq!(reader.remaining(), 0);
+        assert_eq!(crs.remaining(), 0);
     }
 }

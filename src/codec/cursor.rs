@@ -1,18 +1,18 @@
 use crate::codec::error::DecodeError;
 
 /// Bounds-checked big-endian cursor over a borrowed byte slice.
-pub struct Reader<'a> {
+pub struct ByteCursor<'a> {
     buf: &'a [u8],
     pos: usize,
 }
 
 pub trait Decode: Sized {
-    fn decode(r: &mut Reader) -> Result<Self, DecodeError>;
+    fn decode(r: &mut ByteCursor) -> Result<Self, DecodeError>;
 }
 
-impl<'a> Reader<'a> {
+impl<'a> ByteCursor<'a> {
     pub fn new(buf: &'a [u8]) -> Self {
-        Reader { buf, pos: 0 }
+        ByteCursor { buf, pos: 0 }
     }
 
     pub fn remaining(&self) -> usize {
@@ -46,42 +46,42 @@ impl<'a> Reader<'a> {
 }
 
 impl Decode for u8 {
-    fn decode(reader: &mut Reader) -> Result<Self, DecodeError> {
-        Ok(reader.take(1)?[0])
+    fn decode(crs: &mut ByteCursor) -> Result<Self, DecodeError> {
+        Ok(crs.take(1)?[0])
     }
 }
 
 impl Decode for u16 {
-    fn decode(reader: &mut Reader) -> Result<Self, DecodeError> {
-        let b = reader.take(2)?;
+    fn decode(crs: &mut ByteCursor) -> Result<Self, DecodeError> {
+        let b = crs.take(2)?;
         Ok(u16::from_be_bytes(b.try_into().unwrap()))
     }
 }
 
 impl Decode for u32 {
-    fn decode(reader: &mut Reader) -> Result<Self, DecodeError> {
-        let b = reader.take(4)?;
+    fn decode(crs: &mut ByteCursor) -> Result<Self, DecodeError> {
+        let b = crs.take(4)?;
         Ok(u32::from_be_bytes(b.try_into().unwrap()))
     }
 }
 
 impl Decode for u64 {
-    fn decode(reader: &mut Reader) -> Result<Self, DecodeError> {
-        let b = reader.take(8)?;
+    fn decode(crs: &mut ByteCursor) -> Result<Self, DecodeError> {
+        let b = crs.take(8)?;
         Ok(u64::from_be_bytes(b.try_into().unwrap()))
     }
 }
 
 impl Decode for i16 {
-    fn decode(reader: &mut Reader) -> Result<Self, DecodeError> {
-        let b = reader.take(2)?;
+    fn decode(crs: &mut ByteCursor) -> Result<Self, DecodeError> {
+        let b = crs.take(2)?;
         Ok(i16::from_be_bytes(b.try_into().unwrap()))
     }
 }
 
 impl Decode for i32 {
-    fn decode(reader: &mut Reader) -> Result<Self, DecodeError> {
-        let b = reader.take(4)?;
+    fn decode(crs: &mut ByteCursor) -> Result<Self, DecodeError> {
+        let b = crs.take(4)?;
         Ok(i32::from_be_bytes(b.try_into().unwrap()))
     }
 }
@@ -93,7 +93,7 @@ mod tests {
     #[test]
     fn reads_primitives_in_order() {
         let data = [0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0xFF, 0xFE];
-        let mut r = Reader::new(&data);
+        let mut r = ByteCursor::new(&data);
         assert_eq!(r.decode::<u16>().unwrap(), 0x0001);
         assert_eq!(r.decode::<u32>().unwrap(), 0x0000_0002);
         assert_eq!(r.decode::<i16>().unwrap(), -2);
@@ -103,7 +103,7 @@ mod tests {
     #[test]
     fn u8_eof() {
         let data: [u8; 0] = [];
-        let mut r = Reader::new(&data);
+        let mut r = ByteCursor::new(&data);
         assert_eq!(
             r.decode::<u8>(),
             Err(DecodeError::UnexpectedEof {
@@ -117,7 +117,7 @@ mod tests {
     #[test]
     fn u16_eof_partial() {
         let data = [0x01];
-        let mut r = Reader::new(&data);
+        let mut r = ByteCursor::new(&data);
         assert_eq!(
             r.decode::<u16>(),
             Err(DecodeError::UnexpectedEof {
@@ -131,7 +131,7 @@ mod tests {
     #[test]
     fn u32_eof() {
         let data = [0x01, 0x02, 0x03];
-        let mut r = Reader::new(&data);
+        let mut r = ByteCursor::new(&data);
         assert_eq!(
             r.decode::<u32>(),
             Err(DecodeError::UnexpectedEof {
@@ -145,7 +145,7 @@ mod tests {
     #[test]
     fn u64_eof() {
         let data = [0u8; 7];
-        let mut r = Reader::new(&data);
+        let mut r = ByteCursor::new(&data);
         assert_eq!(
             r.decode::<u64>(),
             Err(DecodeError::UnexpectedEof {
@@ -159,7 +159,7 @@ mod tests {
     #[test]
     fn take_out_of_range() {
         let data = [1, 2, 3];
-        let mut r = Reader::new(&data);
+        let mut r = ByteCursor::new(&data);
         assert_eq!(
             r.take(10),
             Err(DecodeError::UnexpectedEof {
@@ -173,7 +173,7 @@ mod tests {
     #[test]
     fn take_advances_position() {
         let data = [1, 2, 3, 4];
-        let mut r = Reader::new(&data);
+        let mut r = ByteCursor::new(&data);
         assert_eq!(r.take(2).unwrap(), &[1, 2]);
         assert_eq!(r.position(), 2);
         assert_eq!(r.unreaded(), &[3, 4]);
@@ -184,14 +184,14 @@ mod tests {
     #[test]
     fn unreaded_before_any_read_is_full_buffer() {
         let data = [1, 2, 3, 4];
-        let r = Reader::new(&data);
+        let r = ByteCursor::new(&data);
         assert_eq!(r.unreaded(), &data);
     }
 
     #[test]
     fn unreaded_reflects_position_after_take() {
         let data = [1, 2, 3, 4];
-        let mut r = Reader::new(&data);
+        let mut r = ByteCursor::new(&data);
         r.take(2).unwrap();
         assert_eq!(r.unreaded(), &[3, 4]);
     }
@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn unreaded_is_empty_once_fully_consumed() {
         let data = [1, 2, 3, 4];
-        let mut r = Reader::new(&data);
+        let mut r = ByteCursor::new(&data);
         r.take(4).unwrap();
         assert_eq!(r.unreaded(), &[] as &[u8]);
     }
@@ -207,7 +207,7 @@ mod tests {
     #[test]
     fn signed_extension() {
         let data = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
-        let mut r = Reader::new(&data);
+        let mut r = ByteCursor::new(&data);
         assert_eq!(r.decode::<i16>().unwrap(), -1);
         assert_eq!(r.decode::<i32>().unwrap(), -1);
     }

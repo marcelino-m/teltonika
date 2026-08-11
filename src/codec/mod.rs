@@ -1,11 +1,11 @@
 pub mod codec8e;
 pub mod crc;
+pub mod cursor;
 pub mod error;
-pub mod reader;
 
 use crate::avl::{AvlPacket, AvlRecord};
+use cursor::ByteCursor;
 use error::DecodeError;
-use reader::Reader;
 
 /// The preamble and declared data length of a Codec 8 Extended packet.
 pub struct Header {
@@ -44,7 +44,7 @@ impl Header {
 /// +----------+----------+
 /// ```
 pub fn read_header(buf: &[u8]) -> Result<(Header, &[u8]), DecodeError> {
-    let mut r = Reader::new(buf);
+    let mut r = ByteCursor::new(buf);
     let preamble = r.decode::<u32>()?;
     if preamble != 0 {
         return Err(DecodeError::BadPreamble(preamble));
@@ -65,7 +65,7 @@ pub fn read_header(buf: &[u8]) -> Result<(Header, &[u8]), DecodeError> {
 /// +-------+------+----------+------+------+
 /// ```
 pub fn read_packet_data(h: Header, buf: &[u8]) -> Result<(&[u8], &[u8]), DecodeError> {
-    let mut r = Reader::new(buf);
+    let mut r = ByteCursor::new(buf);
     let data = r.take(h.data_len())?;
     let crc = crc::crc16(data);
     let expected_crc = r.decode::<u32>()? as u16;
@@ -83,7 +83,7 @@ pub fn read_packet_data(h: Header, buf: &[u8]) -> Result<(&[u8], &[u8]), DecodeE
 trait AvlCodec {
     const CODEC: u8;
 
-    fn parse_record<'a>(reader: &mut Reader<'a>) -> Result<AvlRecord<'a>, DecodeError>;
+    fn parse_record<'a>(crs: &mut ByteCursor<'a>) -> Result<AvlRecord<'a>, DecodeError>;
 }
 
 /// Parses one Codec 8 Extended AVL packet, validating framing, record
@@ -107,19 +107,19 @@ fn parse_packet<C: AvlCodec>(buf: &[u8]) -> Result<(AvlPacket<'_>, &[u8]), Decod
 /// Parses the AVL data field (codec id, records, and record count check)
 /// into an [`AvlPacket`].
 fn read_avl_data<C: AvlCodec>(buf: &[u8]) -> Result<AvlPacket<'_>, DecodeError> {
-    let mut reader = Reader::new(buf);
-    let codec_id = reader.decode::<u8>()?;
+    let mut crs = ByteCursor::new(buf);
+    let codec_id = crs.decode::<u8>()?;
     if codec_id != C::CODEC {
         return Err(DecodeError::UnsupportedCodec(codec_id));
     }
 
-    let num_r1 = reader.decode::<u8>()?;
+    let num_r1 = crs.decode::<u8>()?;
     let mut records = Vec::with_capacity(num_r1 as usize);
     for _ in 0..num_r1 {
-        records.push(C::parse_record(&mut reader)?);
+        records.push(C::parse_record(&mut crs)?);
     }
 
-    let num_r2 = reader.decode::<u8>()?;
+    let num_r2 = crs.decode::<u8>()?;
     if num_r2 != num_r1 {
         return Err(DecodeError::RecordCountMismatch {
             first: num_r1,
