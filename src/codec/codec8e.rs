@@ -18,18 +18,20 @@ pub struct Codec8Extended;
 impl AvlCodec for Codec8Extended {
     const CODEC: u8 = CODEC_8_EXTENDED;
 
-    fn parse_record<'a>(crs: &mut ByteCursor<'a>) -> Result<AvlRecord<'a>, DecodeError> {
+    fn parse_record<'a>(
+        crs: &mut ByteCursor<'a>,
+    ) -> Result<AvlRecord<'a>, DecodeError> {
         let timestamp = crs.decode::<u64>()? as i64;
         let priority = from_val(crs.decode::<u8>()?)?;
         let location = parse_location(crs)?;
-        let (event_id, io) = parse_io_elements(crs)?;
+        let (event_id, io_elements) = parse_io_elements(crs)?;
 
         Ok(AvlRecord {
             event_id,
             timestamp,
             priority,
             location,
-            io,
+            io_elements,
         })
     }
 }
@@ -57,7 +59,9 @@ fn from_val(v: u8) -> Result<Priority, DecodeError> {
 /// Reads the Codec 8 Extended I/O block: a 2-byte event id followed by the
 /// N1/N2/N4/N8/NX buckets, each `[count][ (id, value)... ]` with a 2-byte id
 /// and, for NX, an extra 2-byte length per entry.
-fn parse_io_elements<'a>(crs: &mut ByteCursor<'a>) -> Result<(u16, IoElements<'a>), DecodeError> {
+fn parse_io_elements<'a>(
+    crs: &mut ByteCursor<'a>,
+) -> Result<(u16, IoElements<'a>), DecodeError> {
     let event_id = crs.decode::<u16>()?;
     let _total_ids = crs.decode::<u16>()?;
     let mut set = IoElements::new();
@@ -175,7 +179,7 @@ mod tests {
             Err(DecodeError::UnexpectedEof {
                 needed: 4,
                 available: 3,
-                at: 0,
+                at: 0
             })
         );
     }
@@ -202,10 +206,13 @@ mod tests {
         assert_eq!(record.timestamp, 1);
         assert_eq!(record.priority, Priority::High);
         assert_eq!(record.location.nsats, 5);
-        assert_eq!(record.io.len(), 4);
-        assert_eq!(record.io.get(239), Some(&[0x01][..])); // Ignition
-        assert_eq!(record.io.get(66), Some(&[0x30, 0x39][..])); // ExternalVoltage
-        assert_eq!(record.io.get(16), Some(&[0x00, 0x00, 0x03, 0xE8][..])); // TotalOdometer
+        assert_eq!(record.io_elements.len(), 4);
+        assert_eq!(record.io_elements.get(239), Some(&[0x01][..])); // Ignition
+        assert_eq!(record.io_elements.get(66), Some(&[0x30, 0x39][..])); // ExternalVoltage
+        assert_eq!(
+            record.io_elements.get(16),
+            Some(&[0x00, 0x00, 0x03, 0xE8][..])
+        ); // TotalOdometer
     }
 
     #[test]
@@ -256,16 +263,19 @@ mod tests {
         assert_eq!(record.priority, Priority::High);
         assert_eq!(record.location.nsats, 0);
         assert_eq!(record.event_id, 1);
-        assert_eq!(record.io.len(), 5);
-        assert_eq!(record.io.get(1), Some(&[0x01][..])); // DIN1
-        assert_eq!(record.io.get(17), Some(&[0x00, 0x1D][..])); // AxisX
-        assert_eq!(record.io.get(16), Some(&[0x01, 0x5E, 0x2C, 0x88][..])); // TotalOdometer
+        assert_eq!(record.io_elements.len(), 5);
+        assert_eq!(record.io_elements.get(1), Some(&[0x01][..])); // DIN1
+        assert_eq!(record.io_elements.get(17), Some(&[0x00, 0x1D][..])); // AxisX
         assert_eq!(
-            record.io.get(11), // Iccid1
+            record.io_elements.get(16),
+            Some(&[0x01, 0x5E, 0x2C, 0x88][..])
+        ); // TotalOdometer
+        assert_eq!(
+            record.io_elements.get(11), // Iccid1
             Some(&[0x00, 0x00, 0x00, 0x00, 0x35, 0x44, 0xC8, 0x7A][..])
         );
         assert_eq!(
-            record.io.get(14), // Iccid2
+            record.io_elements.get(14), // Iccid2
             Some(&[0x00, 0x00, 0x00, 0x00, 0x1D, 0xD7, 0xE0, 0x6A][..])
         );
     }
@@ -310,8 +320,9 @@ mod tests {
         data_field[id_pos + 1] = 0xFE;
         let full = wrap_packet(&data_field);
 
-        let (packet, _) = parse_packet(&full).expect("unknown io id must not abort parsing");
-        assert_eq!(packet.records[0].io.get(0xFFFE), Some(&[0x01][..]));
+        let (packet, _) =
+            parse_packet(&full).expect("unknown io id must not abort parsing");
+        assert_eq!(packet.records[0].io_elements.get(0xFFFE), Some(&[0x01][..]));
     }
 
     #[test]
@@ -349,17 +360,21 @@ mod tests {
             "0000",             // nx count
         );
         let data = hex_to_bytes(hex);
-        let record = Codec8Extended::parse_record(&mut ByteCursor::new(&data)).unwrap();
+        let record =
+            Codec8Extended::parse_record(&mut ByteCursor::new(&data)).unwrap();
 
         assert_eq!(record.timestamp, 1);
         assert_eq!(record.priority, Priority::High);
         assert_eq!(record.event_id, 0);
-        assert_eq!(record.io.len(), 4);
-        assert_eq!(record.io.get(239), Some(&[0x01][..])); // Ignition
-        assert_eq!(record.io.get(66), Some(&[0x30, 0x39][..])); // ExternalVoltage
-        assert_eq!(record.io.get(16), Some(&[0x00, 0x00, 0x03, 0xE8][..])); // TotalOdometer
+        assert_eq!(record.io_elements.len(), 4);
+        assert_eq!(record.io_elements.get(239), Some(&[0x01][..])); // Ignition
+        assert_eq!(record.io_elements.get(66), Some(&[0x30, 0x39][..])); // ExternalVoltage
         assert_eq!(
-            record.io.get(11), // Iccid1
+            record.io_elements.get(16),
+            Some(&[0x00, 0x00, 0x03, 0xE8][..])
+        ); // TotalOdometer
+        assert_eq!(
+            record.io_elements.get(11), // Iccid1
             Some(&[0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08][..])
         );
     }
@@ -409,7 +424,7 @@ mod tests {
                 alt: 3,
                 angle: 4,
                 nsats: 5,
-                speed: 6,
+                speed: 6
             }
         );
         assert_eq!(crs.remaining(), 0);

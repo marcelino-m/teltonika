@@ -64,7 +64,10 @@ pub fn read_header(buf: &[u8]) -> Result<(Header, &[u8]), DecodeError> {
 /// |  1B   |  1B  | variable |  1B  |  4B  |.....
 /// +-------+------+----------+------+------+
 /// ```
-pub fn read_packet_data(h: Header, buf: &[u8]) -> Result<(&[u8], &[u8]), DecodeError> {
+pub fn read_packet_data(
+    h: Header,
+    buf: &[u8],
+) -> Result<(&[u8], &[u8]), DecodeError> {
     let mut r = ByteCursor::new(buf);
     let data = r.take(h.data_len())?;
     let crc = crc::crc16(data);
@@ -83,7 +86,9 @@ pub fn read_packet_data(h: Header, buf: &[u8]) -> Result<(&[u8], &[u8]), DecodeE
 trait AvlCodec {
     const CODEC: u8;
 
-    fn parse_record<'a>(crs: &mut ByteCursor<'a>) -> Result<AvlRecord<'a>, DecodeError>;
+    fn parse_record<'a>(
+        crs: &mut ByteCursor<'a>,
+    ) -> Result<AvlRecord<'a>, DecodeError>;
 }
 
 /// Parses one Codec 8 Extended AVL packet, validating framing, record
@@ -97,7 +102,9 @@ trait AvlCodec {
 /// |    4B    |    4B    |  1B   |  1B  | variable |  1B  |  4B  |.....
 /// +----------+----------+-------+------+----------+------+------+
 /// ```
-fn parse_packet<C: AvlCodec>(buf: &[u8]) -> Result<(AvlPacket<'_>, &[u8]), DecodeError> {
+fn parse_packet<C: AvlCodec>(
+    buf: &[u8],
+) -> Result<(AvlPacket<'_>, &[u8]), DecodeError> {
     let (header, rbuf) = read_header(buf)?;
     let (dbuf, rbuf) = read_packet_data(header, rbuf)?;
     let avl = read_avl_data::<C>(dbuf)?;

@@ -38,8 +38,12 @@ impl fmt::Display for DecodeError {
                 f,
                 "unexpected end of buffer at offset {at}: needed {needed} bytes, {available} available"
             ),
-            DecodeError::BadPreamble(v) => write!(f, "bad preamble: expected 0, got {v:#010x}"),
-            DecodeError::UnsupportedCodec(id) => write!(f, "unsupported codec id: {id:#04x}"),
+            DecodeError::BadPreamble(v) => {
+                write!(f, "bad preamble: expected 0, got {v:#010x}")
+            }
+            DecodeError::UnsupportedCodec(id) => {
+                write!(f, "unsupported codec id: {id:#04x}")
+            }
             DecodeError::RecordCountMismatch { first, second } => write!(
                 f,
                 "record count mismatch: header says {first}, trailer says {second}"
@@ -54,8 +58,12 @@ impl fmt::Display for DecodeError {
                     "CRC mismatch: expected {expected:#06x}, got {actual:#06x}"
                 )
             }
-            DecodeError::TrailingBytes(n) => write!(f, "{n} trailing byte(s) after packet"),
-            DecodeError::BadPriority(v) => write!(f, "bad priority value: {v}"),
+            DecodeError::TrailingBytes(n) => {
+                write!(f, "{n} trailing byte(s) after packet")
+            }
+            DecodeError::BadPriority(v) => {
+                write!(f, "bad priority value: {v}")
+            }
         }
     }
 }
