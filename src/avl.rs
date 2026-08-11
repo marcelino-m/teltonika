@@ -1,8 +1,21 @@
+use std::fmt;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Priority {
     Low,
     High,
     Panic,
+}
+
+impl fmt::Display for Priority {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s = match self {
+            Priority::Low => "Low",
+            Priority::High => "High",
+            Priority::Panic => "Panic",
+        };
+        write!(f, "{s}")
+    }
 }
 
 /// The I/O elements of one AVL record, in wire order. Values are the raw
@@ -18,7 +31,24 @@ pub struct AvlRecord<'a> {
     pub timestamp: i64, // Milliseconds since Unix epoch
     pub priority: Priority,
     pub location: Location,
-    pub io: IoElements<'a>,
+    pub io_elements: IoElements<'a>,
+}
+
+impl<'a> fmt::Display for AvlRecord<'a> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "#{}  {}  [{}]  lat={}, long={}  spd={}km/h  sats={}  ios[{}]",
+            self.event_id,
+            self.timestamp,
+            self.priority,
+            self.location.lat,
+            self.location.long,
+            self.location.speed,
+            self.location.nsats,
+            self.io_elements.len()
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +66,16 @@ pub struct Location {
 pub struct AvlPacket<'a> {
     pub codec: u8,
     pub records: Vec<AvlRecord<'a>>,
+}
+
+impl<'a> fmt::Display for AvlPacket<'a> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "codec={}  records={}", self.codec, self.records.len())?;
+        for record in &self.records {
+            writeln!(f, "  {record}")?;
+        }
+        Ok(())
+    }
 }
 
 impl<'a> IoElements<'a> {
