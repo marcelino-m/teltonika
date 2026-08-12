@@ -25,6 +25,34 @@ pub struct IoElements<'a> {
     entries: Vec<(u16, &'a [u8])>,
 }
 
+impl<'a> IoElements<'a> {
+    pub fn new() -> Self {
+        IoElements {
+            entries: Vec::new(),
+        }
+    }
+
+    pub fn push(&mut self, id: u16, bytes: &'a [u8]) {
+        self.entries.push((id, bytes));
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn get(&self, id: u16) -> Option<&'a [u8]> {
+        self.entries.iter().find(|(k, _)| *k == id).map(|(_, v)| *v)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (u16, &'a [u8])> + '_ {
+        self.entries.iter().map(|(k, v)| (*k, *v))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AvlRecord<'a> {
     pub event_id: u16,
@@ -75,34 +103,6 @@ impl<'a> fmt::Display for AvlPacket<'a> {
             writeln!(f, "  {record}")?;
         }
         Ok(())
-    }
-}
-
-impl<'a> IoElements<'a> {
-    pub fn new() -> Self {
-        IoElements {
-            entries: Vec::new(),
-        }
-    }
-
-    pub fn push(&mut self, id: u16, bytes: &'a [u8]) {
-        self.entries.push((id, bytes));
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    pub fn get(&self, id: u16) -> Option<&'a [u8]> {
-        self.entries.iter().find(|(k, _)| *k == id).map(|(_, v)| *v)
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = (u16, &'a [u8])> + '_ {
-        self.entries.iter().map(|(k, v)| (*k, *v))
     }
 }
 
